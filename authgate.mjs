@@ -36,6 +36,12 @@ const server = http.createServer((req, res) => {
   const headers = { ...req.headers };
   const wantsHtml = req.method === "GET" && (req.headers["accept"] || "").includes("text/html");
   if (wantsHtml) delete headers["accept-encoding"];
+  // ClipForge's one-click pipeline calls its own API at req.nextUrl.origin. Behind an HTTPS proxy that
+  // becomes https://localhost:3000 (plain HTTP) -> ERR_SSL_WRONG_VERSION_NUMBER. Point those calls at the app directly.
+  if (/^\/api\/(project\/[^/]+\/pipeline|tasks)/.test(req.url || "")) {
+    headers.host = `127.0.0.1:${APP}`; headers["x-forwarded-proto"] = "http";
+    delete headers["x-forwarded-host"]; delete headers["x-forwarded-port"]; delete headers["forwarded"];
+  }
   const up = http.request({ host: "127.0.0.1", port: APP, method: req.method, path: req.url, headers }, (r) => {
     const ct = String(r.headers["content-type"] || "");
     if (wantsHtml && ct.includes("text/html") && !r.headers["content-encoding"]) {
