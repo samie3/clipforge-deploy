@@ -8,6 +8,16 @@ const PUB = Number(process.env.PUBLIC_PORT || 3000);
 const APP = Number(process.env.APP_PORT || 3001);
 const PASS = process.env.CLIPFORGE_PASSWORD || "";
 
+// Seeds ClipForge's browser settings (zustand key "daihuo-jianshou-settings") so every browser
+// opens pre-configured: script LLM + voice go through the local key rotator. No real keys here.
+const SEED = process.env.CLIPFORGE_SEED_JSON || JSON.stringify({
+  llm: { provider: "Groq (rotator)", baseUrl: "http://127.0.0.1:8787/groq", apiKey: "rotator", model: "openai/gpt-oss-120b", visionModel: "" },
+  tts: { enabled: true, provider: "openai", baseUrl: "http://127.0.0.1:8787/groq", apiKey: "rotator", model: "canopylabs/orpheus-arabic-saudi", voice: "abdullah", speed: 1 },
+  defaultResolution: "1080p", defaultAspectRatio: "9:16",
+});
+const SEED_TAG = `<script>(function(){try{var K="daihuo-jianshou-settings",S=${SEED};var cur=JSON.parse(localStorage.getItem(K)||"null")||{state:{},version:5};var st=cur.state||{};var changed=false;if(!st.llm||!st.llm.baseUrl){st.llm=S.llm;changed=true}if(!st.tts||!st.tts.enabled||!st.tts.baseUrl){st.tts=S.tts;changed=true}if(!st.defaultResolution||changed){st.defaultResolution=S.defaultResolution;st.defaultAspectRatio=S.defaultAspectRatio}cur.state=st;if(cur.version==null)cur.version=5;localStorage.setItem(K,JSON.stringify(cur));}catch(e){}})();</script>`;
+
+
 function ok(req) {
   if (!PASS) return true;
   const url = req.url || "";
@@ -23,7 +33,21 @@ const server = http.createServer((req, res) => {
     res.writeHead(401, { "WWW-Authenticate": 'Basic realm="ClipForge"', "Content-Type": "text/plain" });
     return res.end("Password required");
   }
-  const up = http.request({ host: "127.0.0.1", port: APP, method: req.method, path: req.url, headers: req.headers }, (r) => {
+  const headers = { ...req.headers };
+  const wantsHtml = req.method === "GET" && (req.headers["accept"] || "").includes("text/html");
+  if (wantsHtml) delete headers["accept-encoding"];
+  const up = http.request({ host: "127.0.0.1", port: APP, method: req.method, path: req.url, headers }, (r) => {
+    const ct = String(r.headers["content-type"] || "");
+    if (wantsHtml && ct.includes("text/html") && !r.headers["content-encoding"]) {
+      const chunks = []; r.on("data", (d) => chunks.push(d));
+      r.on("end", () => {
+        let html = Buffer.concat(chunks).toString("utf8");
+        html = html.includes("<head>") ? html.replace("<head>", "<head>" + SEED_TAG) : SEED_TAG + html;
+        const h = { ...r.headers }; delete h["content-length"]; delete h["transfer-encoding"];
+        res.writeHead(r.statusCode || 200, h); res.end(html);
+      });
+      return;
+    }
     res.writeHead(r.statusCode || 502, r.headers);
     r.pipe(res);
   });

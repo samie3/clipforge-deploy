@@ -52,6 +52,49 @@ function harvestIds(text, name, idx) {
   if (sticky.size > 5000) for (const [k, v] of sticky) if (Date.now() - v.t > 864e5) sticky.delete(k);
 }
 
+
+import { spawn } from "node:child_process";
+function ffmpegToMp3(bufs) {
+  return new Promise((ok, bad) => {
+    const args = [];
+    bufs.forEach(() => args.push("-i", "pipe:0"));
+    // concat via filter when several parts: write them sequentially to one wav stream is unsafe, so convert each then join
+    const p = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0", "-f", "mp3", "-b:a", "128k", "pipe:1"]);
+    const out = []; p.stdout.on("data", (d) => out.push(d)); p.on("error", bad);
+    p.on("close", (c) => c === 0 ? ok(Buffer.concat(out)) : bad(new Error("ffmpeg exit " + c)));
+    p.stdin.end(bufs[0]);
+  });
+}
+function splitText(t, max = 180) {
+  const parts = []; let cur = "";
+  for (const w of t.split(/(?<=[.!?،؟!\n])\s+|\s+/)) {
+    if ((cur + " " + w).trim().length > max && cur) { parts.push(cur.trim()); cur = w; } else cur = (cur + " " + w).trim();
+  }
+  if (cur) parts.push(cur.trim());
+  return parts.length ? parts : [t];
+}
+async function groqSpeech(r, path, body, res) {
+  const j = JSON.parse(body.toString() || "{}");
+  const parts = splitText(String(j.input || ""));
+  const mp3s = [];
+  for (const part of parts) {
+    let done = null, lastErr = "";
+    for (const idx of pickOrder(r)) {
+      const url = new URL(r.upstream + path);
+      const headers = withKey({ "content-type": "application/json" }, url, r.keys[idx]);
+      const up = await fetch(url, { method: "POST", headers, body: JSON.stringify({ model: j.model, voice: j.voice, input: part, response_format: "wav" }) });
+      if (up.ok) { done = Buffer.from(await up.arrayBuffer()); break; }
+      lastErr = `${up.status} ${await up.text().catch(() => "")}`;
+      if (RETRY_STATUS.has(up.status)) { r.restUntil[idx] = Date.now() + COOLDOWN; continue; }
+      break;
+    }
+    if (!done) { res.statusCode = 502; return res.end("groq tts failed: " + lastErr); }
+    mp3s.push(await ffmpegToMp3([done]));
+  }
+  res.statusCode = 200; res.setHeader("content-type", "audio/mpeg");
+  return res.end(Buffer.concat(mp3s));
+}
+
 http.createServer(async (req, res) => {
   const [, name, ...rest] = req.url.split("/");
   if (req.url === "/" || req.url === "/health") {
@@ -62,6 +105,9 @@ http.createServer(async (req, res) => {
   if (!r) { res.statusCode = 404; return res.end(`unknown route "${name}". Configured: ${Object.keys(routes).join(", ") || "none"}`); }
   const body = await new Promise((ok) => { const c = []; req.on("data", (d) => c.push(d)); req.on("end", () => ok(Buffer.concat(c))); });
   const path = "/" + rest.join("/");
+  if (req.method === "POST" && /\/audio\/speech$/.test(path) && /groq\.com/.test(r.upstream)) {
+    try { return await groqSpeech(r, path, body, res); } catch (e) { res.statusCode = 502; return res.end("tts error: " + e.message); }
+  }
   let order = pickOrder(r);
   for (const [id, s] of sticky) if (s.route === name && path.includes(id)) { order = [s.idx, ...order.filter((i) => i !== s.idx)]; break; }
 
