@@ -1,0 +1,8 @@
+{
+  "name": "ClipForge",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "hostRequirements": { "cpus": 4 },
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "ClipForge", "onAutoForward": "silent" } },
+  "postStartCommand": "nohup bash /workspaces/clipforge-deploy/autostart.sh > /tmp/autostart.log 2>&1 &"
+}
