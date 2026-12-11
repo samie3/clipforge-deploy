@@ -117,7 +117,8 @@ http.createServer(async (req, res) => {
     const headers = withKey(Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k))), url, r.keys[idx]);
     try {
       const up = await fetch(url, { method: req.method, headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : body, redirect: "follow" });
-      if (RETRY_STATUS.has(up.status) && idx !== order[order.length - 1]) {
+      const hasFb = !!process.env[`ROTATE_${name.toUpperCase()}_FALLBACK`] && /chat\/completions/.test(path) && !req.headers["x-rotator-fallback"];
+      if (RETRY_STATUS.has(up.status) && (idx !== order[order.length - 1] || hasFb)) {
         r.restUntil[idx] = Date.now() + (up.status === 401 || up.status === 402 ? COOLDOWN * 30 : COOLDOWN);
         console.log(`[rotator] ${name} key ${mask(r.keys[idx])} -> ${up.status}, trying next`);
         last = up; continue;
@@ -130,6 +131,23 @@ http.createServer(async (req, res) => {
       for await (const chunk of up.body) res.write(chunk);
       return res.end();
     } catch (e) { console.log(`[rotator] ${name} key ${mask(r.keys[idx])} network error: ${e.message}`); last = e; }
+  }
+  // Fallback chain on rate limits: ROTATE_<NAME>_FALLBACK="zai:glm-4.5-flash,openrouter:openai/gpt-oss-120b:free"
+  const fb = process.env[`ROTATE_${name.toUpperCase()}_FALLBACK`];
+  if (fb && /chat\/completions/.test(path) && (!last?.status || [429, 413, 500, 502, 503].includes(last.status)) && !req.headers["x-rotator-fallback"]) {
+    for (const hop of fb.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const i = hop.indexOf(":"); const route = hop.slice(0, i); const model = hop.slice(i + 1);
+      try {
+        const j = JSON.parse(body.toString() || "{}"); j.model = model;
+        const up = await fetch(`http://127.0.0.1:${PORT}/${route}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-rotator-fallback": "1" }, body: JSON.stringify(j) });
+        if (!up.ok) { console.log(`[rotator] fallback ${route}:${model} -> ${up.status}`); continue; }
+        console.log(`[rotator] ${name} rate-limited, served by ${route}:${model}`);
+        res.statusCode = up.status; res.setHeader("content-type", up.headers.get("content-type") || "application/json");
+        if (!up.body) return res.end();
+        for await (const chunk of up.body) res.write(chunk);
+        return res.end();
+      } catch (e) { console.log(`[rotator] fallback ${hop} error ${e.message}`); }
+    }
   }
   res.statusCode = last?.status || 502;
   res.end(last?.status ? await last.text().catch(() => "all keys failed") : "all keys failed: " + last?.message);

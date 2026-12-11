@@ -39,8 +39,33 @@ const server = http.createServer((req, res) => {
   // ClipForge's one-click pipeline calls its own API at req.nextUrl.origin. Behind an HTTPS proxy that
   // becomes https://localhost:3000 (plain HTTP) -> ERR_SSL_WRONG_VERSION_NUMBER. Point those calls at the app directly.
   if (/^\/api\/(project\/[^/]+\/pipeline|tasks)/.test(req.url || "")) {
-    headers.host = `127.0.0.1:${APP}`; headers["x-forwarded-proto"] = "http";
+    headers.host = `127.0.0.1:${PUB}`; headers["x-forwarded-proto"] = "http";
     delete headers["x-forwarded-host"]; delete headers["x-forwarded-port"]; delete headers["forwarded"];
+  }
+  const isCompose = req.method === "POST" && /^\/api\/project\/[^/]+\/compose(\?|$)/.test(req.url || "");
+  if (isCompose && process.env.CF_SOCIAL_STYLE !== "off") {
+    const chunks = []; req.on("data", (d) => chunks.push(d));
+    req.on("end", () => {
+      let buf = Buffer.concat(chunks);
+      try {
+        const b = JSON.parse(buf.toString("utf8") || "{}");
+        const AR = /[\u0600-\u06FF]/;
+        // TikTok / Reels look: word-by-word highlighted captions via libass (also the only path that shapes Arabic)
+        if (b.captionPreset !== "none" && b.subtitles !== false) { b.captionPreset = "karaoke"; b.karaoke = true; }
+        // drawtext can't shape Arabic, and the stock badge is Chinese text: drop those overlays
+        b.aigcBadge = false;
+        if (typeof b.ctaText === "string" && AR.test(b.ctaText)) delete b.ctaText;
+        if (b.freeBgm === undefined && !b.bgmPath) b.freeBgm = true;
+        if (b.bgmDuck === undefined) b.bgmDuck = true;
+        buf = Buffer.from(JSON.stringify(b));
+        console.log("[authgate] compose -> social style (karaoke captions, bgm)");
+      } catch (e) { console.log("[authgate] compose body not JSON, passed through"); }
+      const h = { ...headers, "content-length": String(buf.length) }; delete h["transfer-encoding"];
+      const up2 = http.request({ host: "127.0.0.1", port: APP, method: "POST", path: req.url, headers: h }, (r) => { res.writeHead(r.statusCode || 502, r.headers); r.pipe(res); });
+      up2.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end("App starting, retry in a few seconds"); });
+      up2.end(buf);
+    });
+    return;
   }
   const up = http.request({ host: "127.0.0.1", port: APP, method: req.method, path: req.url, headers }, (r) => {
     const ct = String(r.headers["content-type"] || "");
