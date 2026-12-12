@@ -2,7 +2,7 @@
 # Runs on every codespace start: brings ClipForge + Kokoro up and makes port 3000 public.
 cd /workspaces/clipforge-deploy
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
-docker image inspect cf >/dev/null 2>&1 || docker build -t cf .
+docker image inspect cf >/dev/null 2>&1 || { docker build -t cf . && docker builder prune -af; }
 if ! docker ps -a --format '{{.Names}}' | grep -qx kokoro; then
   docker run -d --name kokoro --restart always -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
 else docker start kokoro >/dev/null 2>&1; fi
