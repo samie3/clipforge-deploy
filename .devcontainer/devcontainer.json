@@ -1,8 +1,22 @@
 {
   "name": "ClipForge",
-  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-22.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
   "hostRequirements": { "cpus": 4 },
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "ClipForge", "onAutoForward": "silent" } },
   "postStartCommand": "nohup bash /workspaces/clipforge-deploy/autostart.sh > /tmp/autostart.log 2>&1 &"
 }
+
+
+
+
+
+
+
+
+
+
