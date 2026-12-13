@@ -8,7 +8,7 @@
   "hostRequirements": { "cpus": 4 },
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "ClipForge", "onAutoForward": "silent" } },
-  "postStartCommand": "nohup bash /workspaces/clipforge-deploy/autostart.sh > /tmp/autostart.log 2>&1 &"
+    "postStartCommand": "setsid -f bash /workspaces/clipforge-deploy/autostart.sh > /tmp/autostart.log 2>&1 < /dev/null; sleep 2; echo started",
 }
 
 
